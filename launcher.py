@@ -1,9 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 Пульт ПК — лаунчер сервера (Windows 7, Python 3.7, только стандартная библиотека + Pillow для иконки).
-
-Запуск:  python launcher.py      (или двойной щелчок по launcher.pyw)
-server.py должен лежать в той же папке. Логи дублируются в server_log.txt.
 """
 import ctypes
 import json
@@ -22,7 +19,7 @@ from tkinter import messagebox
 # ---------------------------------------------------------------- НАСТРОЙКИ
 PYTHON_EXE = ''     # путь к python.exe со всеми пакетами; пусто = определить автоматически
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
 SERVER = os.path.join(APP_DIR, 'server.py')
 LOG_FILE = os.path.join(APP_DIR, 'server_log.txt')
 SETTINGS_FILE = os.path.join(APP_DIR, 'launcher_settings.json')
@@ -34,7 +31,6 @@ CREATE_NO_WINDOW = 0x08000000
 BG, PANEL, PANEL2, LINE = '#0e0f12', '#15171c', '#1d2027', '#2c313b'
 INK, MUTED = '#ebe8e1', '#8a909b'
 AMBER, TEAL, RED, BLUE = '#ffb454', '#4fd1c5', '#ff6b5e', '#6ea8ff'
-
 
 # ---------------------------------------------------------------- УТИЛИТЫ
 def find_python():
@@ -51,7 +47,6 @@ def find_python():
             return cand
     return exe
 
-
 def read_port():
     try:
         with open(SERVER, encoding='utf-8') as f:
@@ -59,7 +54,6 @@ def read_port():
         return int(m.group(1)) if m else 8000
     except Exception:
         return 8000
-
 
 def local_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -74,18 +68,13 @@ def local_ip():
     finally:
         s.close()
 
-
 def lighten(color, k=0.15):
     r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
     r, g, b = (min(255, int(c + (255 - c) * k)) for c in (r, g, b))
     return '#%02x%02x%02x' % (r, g, b)
 
-
 def make_qr_image(data, box=10, border=3):
-    """Генерит QR-картинку. Сначала пробует локально через qrcode (если стоит),
-    иначе качает с публичного API. Возвращает PIL.Image или None."""
     data = str(data)
-    # 1) если в окружении есть qrcode + pillow — оффлайн
     try:
         import qrcode
         qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M,
@@ -95,7 +84,6 @@ def make_qr_image(data, box=10, border=3):
         return qr.make_image(fill_color='black', back_color='white').convert('RGB')
     except Exception:
         pass
-    # 2) публичный API (нужен интернет на ПК)
     try:
         from urllib.parse import quote
         api = 'https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=8&data=' + quote(data)
@@ -106,7 +94,6 @@ def make_qr_image(data, box=10, border=3):
     except Exception:
         return None
 
-
 def load_settings():
     try:
         with open(SETTINGS_FILE, encoding='utf-8') as f:
@@ -114,14 +101,12 @@ def load_settings():
     except Exception:
         return {}
 
-
 def save_settings(d):
     try:
         with open(SETTINGS_FILE, 'w', encoding='utf-8') as f:
             json.dump(d, f, ensure_ascii=False, indent=2)
     except Exception:
         pass
-
 
 def classify(text):
     low = text.lower()
@@ -133,11 +118,8 @@ def classify(text):
         return 'ok'
     return None
 
-
 # ---------------------------------------------------------------- ЛОГ-ФАЙЛ
 class LogSink:
-    """Потокобезопасно пишет в server_log.txt и отдаёт строки в очередь для окна."""
-
     def __init__(self):
         self.q = queue.Queue()
         self.lock = threading.Lock()
@@ -160,7 +142,6 @@ class LogSink:
         except Exception:
             pass
 
-
 # ---------------------------------------------------------------- ПРОЦЕСС СЕРВЕРА
 class ServerRunner:
     def __init__(self, sink):
@@ -176,14 +157,23 @@ class ServerRunner:
         with self.lock:
             if self.running():
                 return
-            if not os.path.isfile(SERVER):
-                self.sink.write('Не найден server.py рядом с лаунчером: %s' % SERVER, 'err')
-                return
-            py = find_python()
+
             env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
-            self.sink.write('Запуск: "%s" -u server.py' % py, 'sys')
+
+            # Логика запуска: если мы в EXE, запускаем сами себя с аргументом 'run_server'
+            if getattr(sys, 'frozen', False):
+                cmd = [sys.executable, 'run_server']
+                self.sink.write('Запуск встроенного сервера (EXE)...', 'sys')
+            else:
+                py = find_python()
+                if not os.path.isfile(SERVER):
+                    self.sink.write('Не найден server.py рядом с лаунчером: %s' % SERVER, 'err')
+                    return
+                cmd = [py, '-u', SERVER]
+                self.sink.write('Запуск: "%s" -u server.py' % py, 'sys')
+
             try:
-                self.proc = subprocess.Popen([py, '-u', SERVER], cwd=APP_DIR, env=env,
+                self.proc = subprocess.Popen(cmd, cwd=APP_DIR, env=env,
                                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                              creationflags=CREATE_NO_WINDOW)
             except Exception as e:
@@ -203,7 +193,7 @@ class ServerRunner:
         if not proc or proc.poll() is not None:
             return
         self.sink.write('Останавливаю сервер…', 'sys')
-        try:    # мягкая остановка: сервер сам вернёт яркость и закроется
+        try:
             urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:%d/__shutdown' % read_port(), data=b'', method='POST'), timeout=1.5)
         except Exception:
             pass
@@ -215,7 +205,6 @@ class ServerRunner:
                 proc.wait(timeout=2)
             except Exception:
                 subprocess.call(['taskkill', '/F', '/T', '/PID', str(proc.pid)], creationflags=CREATE_NO_WINDOW)
-
 
 # ---------------------------------------------------------------- КНОПКА
 class Btn(tk.Label):
@@ -235,7 +224,6 @@ class Btn(tk.Label):
     def set_enabled(self, on):
         self.enabled = on
         self.config(bg=self.base if on else PANEL2, fg=self.fg0 if on else '#5a606b', cursor='hand2' if on else 'arrow')
-
 
 # ---------------------------------------------------------------- ОКНО
 class App(tk.Tk):
@@ -267,7 +255,6 @@ class App(tk.Tk):
         if self.settings.get('autostart_server'):
             self.after(600, self.do_start)
 
-    # ---------- иконка (рисуем сами: на Windows 7 цветных эмодзи нет)
     def _make_icon(self):
         try:
             from PIL import Image, ImageDraw, ImageTk
@@ -289,7 +276,6 @@ class App(tk.Tk):
             return None
 
     def _build(self):
-        # --- шапка
         head = tk.Frame(self, bg=BG)
         head.pack(fill='x', padx=20, pady=(18, 10))
         if self.icon_img:
@@ -309,7 +295,6 @@ class App(tk.Tk):
         self.status = tk.Label(pill, text='Остановлен', bg=PANEL, fg=INK, font=('Segoe UI', 12, 'bold'))
         self.status.pack(side='left', padx=(0, 16))
 
-        # --- адрес
         card = tk.Frame(self, bg=PANEL, highlightbackground=LINE, highlightthickness=1)
         card.pack(fill='x', padx=20, pady=6)
         left = tk.Frame(card, bg=PANEL)
@@ -325,7 +310,6 @@ class App(tk.Tk):
         self.qr_btn.pack(side='top', pady=(0, 8))
         self.refresh_url()
 
-        # --- кнопки управления
         row = tk.Frame(self, bg=BG)
         row.pack(fill='x', padx=20, pady=10)
         self.b_start = Btn(row, '▶  Запустить сервер', self.do_start, TEAL)
@@ -334,7 +318,6 @@ class App(tk.Tk):
         for b in (self.b_start, self.b_restart, self.b_stop):
             b.pack(side='left', padx=(0, 10))
 
-        # --- журнал
         bar = tk.Frame(self, bg=BG)
         bar.pack(fill='x', padx=20, pady=(8, 4))
         tk.Label(bar, text='Журнал сервера', bg=BG, fg=INK, font=('Segoe UI', 11, 'bold')).pack(side='left')
@@ -359,7 +342,6 @@ class App(tk.Tk):
         self.log.tag_config('ok', foreground=TEAL)
         self.log.tag_config('sys', foreground=BLUE)
 
-        # --- низ
         foot = tk.Frame(self, bg=BG)
         foot.pack(fill='x', padx=20, pady=(0, 14))
         self.v_auto_srv = tk.BooleanVar(value=bool(self.settings.get('autostart_server')))
@@ -371,7 +353,6 @@ class App(tk.Tk):
                            highlightthickness=0).pack(side='left', padx=(0, 16))
         tk.Label(foot, text='Лог: server_log.txt', bg=BG, fg='#5a606b', font=('Segoe UI', 9)).pack(side='right')
 
-    # ---------- действия
     def do_start(self):
         if self.busy or self.runner.running():
             return
@@ -410,7 +391,6 @@ class App(tk.Tk):
         self.after(1500, lambda: self.copy_btn.config(text='Копировать'))
 
     def show_qr(self):
-        """Показывает окно с QR-кодом прямо в лаунчере (без браузера)."""
         url = self.url_var.get()
         try:
             from PIL import Image, ImageTk
@@ -418,7 +398,6 @@ class App(tk.Tk):
             messagebox.showerror('QR', 'Нужен Pillow (pip install Pillow).\nАдрес: %s' % url)
             return
 
-        # уже открыто — поднять наверх
         if getattr(self, '_qr_win', None) is not None:
             try:
                 if self._qr_win.winfo_exists():
@@ -451,13 +430,12 @@ class App(tk.Tk):
                 tk.Label(frame, text='Не удалось сделать QR\n(нет интернета и нет пакета qrcode)\n\nПросто скопируй адрес выше',
                          bg=PANEL, fg=MUTED, font=('Segoe UI', 11), justify='center').pack(padx=20, pady=30)
             else:
-                # чуть увеличим для удобства
                 w, h = img.size
                 if w < 280:
                     img = img.resize((280, 280), Image.NEAREST)
                 photo = ImageTk.PhotoImage(img)
                 lbl = tk.Label(frame, image=photo, bg='#ffffff')
-                lbl.image = photo  # держим ссылку
+                lbl.image = photo
                 lbl.pack(padx=12, pady=12)
             Btn(win, 'Копировать адрес', lambda: (self.clipboard_clear(), self.clipboard_append(url),
                                                    messagebox.showinfo('OK', 'Адрес скопирован')), TEAL, size=11).pack(pady=(8, 6))
@@ -472,7 +450,6 @@ class App(tk.Tk):
 
         threading.Thread(target=worker, daemon=True).start()
 
-        # центрируем окно
         win.update_idletasks()
         x = self.winfo_rootx() + (self.winfo_width() - 360) // 2
         y = self.winfo_rooty() + 40
@@ -504,9 +481,9 @@ class App(tk.Tk):
                 if exe.lower().endswith('python.exe'):
                     cand = exe[:-len('python.exe')] + 'pythonw.exe'
                     exe = cand if os.path.isfile(cand) else exe
-                script = os.path.abspath(__file__)
+                script = os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__)
                 with open(STARTUP_VBS, 'w', encoding='mbcs') as f:
-                    f.write('CreateObject("WScript.Shell").Run """%s"" ""%s""", 0, False\r\n' % (exe, script))
+                    f.write('CreateObject("WScript.Shell").Run """%s""", 0, False\r\n' % exe)
                 self.sink.write('Автозапуск с Windows включён', 'sys')
             elif os.path.isfile(STARTUP_VBS):
                 os.remove(STARTUP_VBS)
@@ -518,7 +495,6 @@ class App(tk.Tk):
     def refresh_url(self):
         self.url_var.set('http://%s:%d' % (self.ip, self.port))
 
-    # ---------- циклы обновления
     def drain_log(self):
         n = 0
         try:
@@ -569,6 +545,16 @@ class App(tk.Tk):
             self.runner.stop()
         self.destroy()
 
-
 if __name__ == '__main__':
-    App().mainloop()
+    # Если мы собраны в EXE и запущены с ключом 'run_server', запускаем сервер!
+    if getattr(sys, 'frozen', False) and len(sys.argv) > 1 and sys.argv[1] == 'run_server':
+        import runpy
+        import sys
+
+        # Очищаем аргументы командной строки, чтобы Uvicorn не сходил с ума
+        sys.argv = ['server.py']
+
+        server_path = os.path.join(sys._MEIPASS, 'server.py')
+        runpy.run_path(server_path, run_name='__main__')
+    else:
+        App().mainloop()
