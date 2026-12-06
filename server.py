@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-PC Remote Pro 2.0 — управление ПК (Windows 7, Python 3.7) с iPhone через Safari.
+Пульт ПК / PC Remote Pro 2.0
+Управление Windows-ПК с iPhone через Safari.
 
-Что внутри:
-  /ws         управление: мышь, клавиатура, громкость, яркость, питание, буфер обмена
-  /ws_screen  трансляция экрана: JPEG-кадры по WebSocket с подтверждением (ACK)
-  /ws_audio   звук ПК на телефон: WASAPI loopback -> PCM -> Web Audio API
+  /ws         управление: мышь, клавиатура, громкость, яркость, питание, буфер, терминал, WoL
+  /ws_screen  трансляция экрана (JPEG + ACK, без лагов)
+  /ws_audio   звук ПК → телефон (WASAPI loopback)
 
-Все пакеты и версии — в requirements.txt рядом с этим файлом.
+Зависимости: requirements.txt
+Запуск: через launcher.py или python server.py
 """
 import array
 import asyncio
@@ -23,6 +24,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -38,6 +40,12 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from PIL import Image, ImageDraw, ImageOps
 
+# Фикс для работы PyInstaller --windowed (без консоли)
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, 'w')
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, 'w')
+
 # ======================================================================
 #  НАСТРОЙКИ
 # ======================================================================
@@ -47,7 +55,11 @@ PORT = 8000
 FILES_ENABLED = True       # файловый менеджер
 FILES_READONLY = False     # True = только просмотр и скачивание (без загрузки/удаления/переименования)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Папка с конфигами: рядом с exe/скриптом, а не во временной папке PyInstaller
+if getattr(sys, 'frozen', False):
+    BASE_DIR = os.path.dirname(sys.executable)
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, 'pc_remote_config.json')      # его правит launcher.py («Настройки»)
 SHORTCUTS_FILE = os.path.join(BASE_DIR, 'shortcuts.json')          # его правит launcher.py («Ярлыки»)
 
@@ -853,8 +865,9 @@ class AudioHub:
     def _run(self):
         try:
             import pyaudiowpatch as pyaudio
-        except Exception:
+        except Exception as e:
             self.error = 'Не установлен PyAudioWPatch (см. requirements.txt)'
+            print('[ЗВУК] Ошибка импорта:', e)
             return
         p = None
         stream = None
@@ -871,6 +884,7 @@ class AudioHub:
                     raise RuntimeError('loopback-устройство для колонок не найдено')
             ch = int(dev['maxInputChannels'])
             rate = int(dev['defaultSampleRate'])
+            print(f'[ЗВУК] Запуск захвата: {rate} Гц, {ch} каналов')
 
             def cb(in_data, frame_count, time_info, status):
                 data = _downmix_to_stereo(in_data, ch) if ch > 2 else in_data
@@ -885,18 +899,14 @@ class AudioHub:
                 time.sleep(0.2)
         except Exception as e:
             self.error = 'Не удалось захватить звук: %s' % e
+            print('[ЗВУК] Ошибка:', e)
         finally:
             try:
-                if stream:
-                    stream.stop_stream()
-                    stream.close()
-            except Exception:
-                pass
+                if stream: stream.stop_stream(); stream.close()
+            except Exception: pass
             try:
-                if p:
-                    p.terminate()
-            except Exception:
-                pass
+                if p: p.terminate()
+            except Exception: pass
 
 
 hub = AudioHub()
@@ -996,6 +1006,14 @@ async def handle(msg, ws, loop):
         vk = resolve_vk(msg.get('key'))
         if vk:
             tap_key(vk)
+    elif a == 'keydown':
+        vk = resolve_vk(msg.get('key'))
+        if vk:
+            key_down(vk)
+    elif a == 'keyup':
+        vk = resolve_vk(msg.get('key'))
+        if vk:
+            key_up(vk)
     elif a == 'combo':
         names = msg.get('keys') or [msg.get('key1'), msg.get('key2')]
         vks = [resolve_vk(n) for n in names]
@@ -1671,6 +1689,23 @@ button{font-family:inherit}
 #strip{width:46px;border-radius:22px;border:1px solid var(--line);background:#101216;color:#4d5461;font-size:11px;
   display:flex;align-items:center;justify-content:center;text-align:center;touch-action:none;line-height:1.3}
 
+/* ===== Игровой режим ===== */
+#v-game{padding:8px;gap:8px;touch-action:none;user-select:none;-webkit-user-select:none}
+.game-top{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.game-top .k{min-width:56px;min-height:48px;font-size:14px}
+.game-pads{flex:1;display:flex;gap:12px;min-height:0;align-items:stretch}
+.gstick{flex:1;position:relative;border-radius:24px;border:1px solid var(--line);background:#101216;
+  touch-action:none;overflow:hidden}
+.gstick .base{position:absolute;left:50%;top:50%;width:90px;height:90px;margin:-45px 0 0 -45px;
+  border-radius:50%;border:2px solid #333842;background:rgba(255,255,255,.04)}
+.gstick .knob{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;
+  border-radius:50%;background:var(--amber);box-shadow:0 4px 14px rgba(0,0,0,.5);transition:none}
+.gstick .label{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:var(--mut);font-size:12px;pointer-events:none}
+.game-btns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding-bottom:4px}
+.game-btns .k{min-width:64px;min-height:54px;font-size:15px;font-weight:700}
+.game-btns .k.bigbtn{min-width:80px;min-height:64px;font-size:18px;border-radius:50%}
+.game-hint{text-align:center;color:var(--mut);font-size:11px;padding:0 8px 4px}
+
 /* Ползунки */
 .slrow{display:flex;align-items:center;gap:10px}
 .slrow .val{width:44px;text-align:right;font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
@@ -1790,6 +1825,7 @@ textarea{resize:none;margin-top:8px}
 <div id="app">
   <div id="tabs">
     <button class="on" data-tab="pad"><b>🖱</b>Тачпад</button>
+    <button data-tab="game"><b>🎮</b>Игра</button>
     <button data-tab="kb"><b>⌨️</b>Клавиши</button>
     <button data-tab="media"><b>🎵</b>Медиа</button>
     <button data-tab="files"><b>📁</b>Файлы</button>
@@ -1825,6 +1861,38 @@ textarea{resize:none;margin-top:8px}
         <button class="k sq" data-key="next">⏭</button>
         <button class="k sq" data-key="stop">⏹</button>
       </div>
+    </div>
+  </section>
+
+  <!-- ИГРА -->
+  <section class="view" id="v-game">
+    <div class="game-hint">Левый стик — WASD · Правый — мышь · Кнопки — клики и пробел</div>
+    <div class="game-top">
+      <button class="k" id="gEsc" data-key="esc">Esc</button>
+      <button class="k" id="gTab" data-key="tab">Tab</button>
+      <button class="k" id="gShift">Shift</button>
+      <button class="k" id="gCtrl">Ctrl</button>
+      <button class="k" id="gSpace">Пробел</button>
+    </div>
+    <div class="game-pads">
+      <div class="gstick" id="stickMove">
+        <div class="base"></div>
+        <div class="knob" id="knobMove"></div>
+        <div class="label">Движение</div>
+      </div>
+      <div class="gstick" id="stickLook">
+        <div class="base"></div>
+        <div class="knob" id="knobLook"></div>
+        <div class="label">Обзор / мышь</div>
+      </div>
+    </div>
+    <div class="game-btns">
+      <button class="k bigbtn hot" id="gLmb">ЛКМ</button>
+      <button class="k bigbtn" id="gRmb">ПКМ</button>
+      <button class="k" id="gF">F</button>
+      <button class="k" id="gR">R</button>
+      <button class="k" id="gE">E</button>
+      <button class="k" id="gQ">Q</button>
     </div>
   </section>
 
@@ -2176,8 +2244,150 @@ function showTab(name){
   qa('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + name));
   qa('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   onTab(name);
+  if(name === 'game'){ /* nothing special yet */ }
+  else { releaseAllGameKeys(); }
 }
 qa('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+/* ---------- Игровой режим: стики + кнопки ---------- */
+const heldKeys = {};
+function holdKey(name, on){
+  name = String(name).toLowerCase();
+  if(on){
+    if(heldKeys[name]) return;
+    heldKeys[name] = true;
+    send({action: 'keydown', key: name});
+  } else {
+    if(!heldKeys[name]) return;
+    delete heldKeys[name];
+    send({action: 'keyup', key: name});
+  }
+}
+function releaseAllGameKeys(){
+  Object.keys(heldKeys).forEach(k => holdKey(k, false));
+  // также отпустить мышь если зажата
+  if(gLmbDown){ gLmbDown = false; send({action: 'mouseup'}); }
+}
+
+// ---- Левый стик = WASD ----
+function dirToKeys(nx, ny){
+  // nx, ny от -1 до 1
+  const dead = 0.28;
+  holdKey('a', nx < -dead);
+  holdKey('d', nx >  dead);
+  holdKey('w', ny < -dead);
+  holdKey('s', ny >  dead);
+}
+
+// ---- Универсальный стик ----
+function makeStick(el, knob, onMove, onEnd){
+  let active = false, cx = 0, cy = 0, maxR = 40;
+  function center(){
+    const r = el.getBoundingClientRect();
+    cx = r.left + r.width / 2;
+    cy = r.top + r.height / 2;
+    maxR = Math.min(r.width, r.height) * 0.32;
+  }
+  function setKnob(dx, dy){
+    knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  }
+  function handle(x, y){
+    let dx = x - cx, dy = y - cy;
+    const len = Math.hypot(dx, dy) || 1;
+    if(len > maxR){ dx = dx / len * maxR; dy = dy / len * maxR; }
+    setKnob(dx, dy);
+    onMove(dx / maxR, dy / maxR);
+  }
+  el.addEventListener('touchstart', e => {
+    e.preventDefault();
+    active = true;
+    center();
+    const t = e.targetTouches[0];
+    handle(t.clientX, t.clientY);
+  }, {passive: false});
+  el.addEventListener('touchmove', e => {
+    if(!active) return;
+    e.preventDefault();
+    const t = e.targetTouches[0];
+    handle(t.clientX, t.clientY);
+  }, {passive: false});
+  function end(){
+    if(!active) return;
+    active = false;
+    setKnob(0, 0);
+    onEnd();
+  }
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
+}
+
+// Движение (WASD)
+makeStick($('stickMove'), $('knobMove'),
+  (nx, ny) => dirToKeys(nx, ny),
+  () => { holdKey('w', false); holdKey('a', false); holdKey('s', false); holdKey('d', false); }
+);
+
+// Обзор / мышь
+let lookAccX = 0, lookAccY = 0, lookRaf = 0;
+const LOOK_SENS = 14; // скорость мыши
+function flushLook(){
+  lookRaf = 0;
+  const ix = Math.trunc(lookAccX), iy = Math.trunc(lookAccY);
+  if(ix || iy){
+    lookAccX -= ix; lookAccY -= iy;
+    send({action: 'move', dx: ix, dy: iy});
+  }
+}
+makeStick($('stickLook'), $('knobLook'),
+  (nx, ny) => {
+    lookAccX += nx * LOOK_SENS;
+    lookAccY += ny * LOOK_SENS;
+    if(!lookRaf) lookRaf = requestAnimationFrame(flushLook);
+  },
+  () => { lookAccX = lookAccY = 0; }
+);
+
+// Кнопки мыши
+let gLmbDown = false;
+$('gLmb').addEventListener('touchstart', e => {
+  e.preventDefault();
+  gLmbDown = true;
+  send({action: 'mousedown'});
+  $('gLmb').classList.add('hot');
+}, {passive: false});
+['touchend', 'touchcancel'].forEach(ev => $('gLmb').addEventListener(ev, () => {
+  if(gLmbDown){ gLmbDown = false; send({action: 'mouseup'}); $('gLmb').classList.remove('hot'); }
+}));
+$('gRmb').addEventListener('touchstart', e => {
+  e.preventDefault();
+  send({action: 'click', button: 'right'});
+}, {passive: false});
+
+// Простые кнопки (тап = key)
+['gEsc', 'gTab', 'gF', 'gR', 'gE', 'gQ'].forEach(id => {
+  const b = $(id);
+  if(!b) return;
+  b.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const k = b.dataset.key || b.textContent.trim().toLowerCase();
+    send({action: 'key', key: k});
+  }, {passive: false});
+});
+
+// Зажимаемые: Shift, Ctrl, Space
+function bindHoldBtn(id, key){
+  const b = $(id);
+  if(!b) return;
+  b.addEventListener('touchstart', e => { e.preventDefault(); holdKey(key, true); b.classList.add('hot'); }, {passive: false});
+  ['touchend', 'touchcancel'].forEach(ev => b.addEventListener(ev, () => { holdKey(key, false); b.classList.remove('hot'); }));
+}
+bindHoldBtn('gShift', 'shift');
+bindHoldBtn('gCtrl', 'ctrl');
+bindHoldBtn('gSpace', 'space');
+
+// На всякий случай отпускаем всё при уходе со страницы
+window.addEventListener('pagehide', releaseAllGameKeys);
+document.addEventListener('visibilitychange', () => { if(document.hidden) releaseAllGameKeys(); });
 
 /* ---------- Управляющий WebSocket с автопереподключением ---------- */
 let ws = null, wsOk = false, retry = 0;
@@ -3075,10 +3285,10 @@ def local_ip():
 
 
 if __name__ == '__main__':
-    print('=' * 52)
-    print(' Открой на iPhone в Safari:  http://%s:%d' % (local_ip(), PORT))
-    print(' PIN: %s' % (PIN or 'не задан (доступ без пароля!)'))
-    print('=' * 52)
-    uvicorn.run(app, host=HOST, port=PORT, log_level='warning',
-                ws_per_message_deflate=False,   # JPEG/PCM не сжимаются — не тратим CPU и время
+    print('=' * 52, flush=True)
+    print(' Открой на iPhone в Safari:  http://%s:%d' % (local_ip(), PORT), flush=True)
+    print(' PIN: %s' % (PIN or 'не задан (доступ без пароля!)'), flush=True)
+    print('=' * 52, flush=True)
+    uvicorn.run(app, host=HOST, port=PORT, log_level='info',
+                ws_per_message_deflate=False,
                 ws_ping_timeout=40)
