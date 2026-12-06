@@ -1,0 +1,6 @@
+{
+  "pin": "1234",
+  "port": 8000,
+  "files_enabled": true,
+  "files_readonly": false
+}

@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Логи и настройки пользователя
+server_log.txt
+server_log.old.txt
+launcher_settings.json
+pc_remote_config.json
+*.log
+
+# PyInstaller
+*.spec
+*.manifest
+warn*.txt
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Временные
+*.part
+*.tmp
+.cache/

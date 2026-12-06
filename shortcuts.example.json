@@ -1,0 +1,9 @@
+[
+  {"name": "Блокнот", "cmd": "notepad.exe", "args": ""},
+  {"name": "Калькулятор", "cmd": "calc.exe", "args": ""},
+  {"name": "Проводник", "cmd": "explorer.exe", "args": ""},
+  {"name": "Paint", "cmd": "mspaint.exe", "args": ""},
+  {"name": "Панель управления", "cmd": "control.exe", "args": ""},
+  {"name": "Командная строка", "cmd": "cmd.exe", "args": ""},
+  {"name": "YouTube", "cmd": "https://youtube.com", "args": ""}
+]
